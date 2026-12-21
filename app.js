@@ -454,10 +454,10 @@ function take(k,d,v,gone){const[kind,key]=k.split('|');if(kind==='settings'){S.r
  else{const x=gone?null:d;if(x&&kind==='job')x.lines.forEach(l=>l.lz??={});put(kind,key,x);base.set(k,{v,t:JSON.stringify(d),gone})}}
 async function pull(){if(!me||running)return;try{const r=await rpc('changes_since',{p_since:since});if(running||!S)return;if(!r.member)return locked();const mine=new Set(changed().map(x=>x[0]));let hit=false;
   for(const x of r.rows){const k=x.kind+'|'+x.key,b=base.get(k);if((b&&b.v>=x.version)||mine.has(k))continue;take(k,x.data,x.version,x.deleted);hit=true}
-  since=r.now;if(hit){if(document.activeElement?.matches?.('[data-b],#paste,#np,#q'))want=true;else draw()}
+  since=r.now;if(hit){if(document.activeElement?.matches?.('[data-b],#paste,#np,#q,.keep'))want=true;else draw()}
   if(dirty())push();else{failed=false;status('Saved')}}catch{failed=true;status('No connection, retrying')}}
 setInterval(()=>{if(document.visibilityState==='visible')pull()},8000);addEventListener('focus',pull);addEventListener('online',pull);
-document.addEventListener('focusout',()=>setTimeout(()=>{if(want&&S&&!document.activeElement?.matches?.('[data-b],#paste,#np,#q'))flush()},60));
+document.addEventListener('focusout',()=>setTimeout(()=>{if(want&&S&&!document.activeElement?.matches?.('[data-b],#paste,#np,#q,.keep'))flush()},60));
 addEventListener('beforeunload',e=>{if(dirty())e.preventDefault()});
 function gate(html){S=null;base=new Map();since=null;undo=null;$('toast').style.display='none';if($('dlg').open)$('dlg').close();document.querySelector('nav').style.display='none';$('custs').innerHTML='';$('dlg').innerHTML='';$('hero').innerHTML='<h1>Northline Metals orders</h1>';$('main').innerHTML=html}
 const signin=(msg='')=>gate(`<form id="sf" style="display:grid;gap:16px;max-width:380px"><h2>Sign in</h2><label>Email<input id="se" type="email" autocomplete="username" required></label><label>Password<input id="sp" type="password" autocomplete="current-password" required></label><button class="go">Sign in</button><p id="sm" role="alert">${esc(msg)}</p></form>`);
@@ -467,81 +467,74 @@ document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target
 async function enter(){gate('<p>Loading jobs</p>');try{const r=await rpc('changes_since',{p_since:null});if(!r.member)return locked();S=fresh();base=new Map();for(const x of r.rows)take(x.kind+'|'+x.key,x.data,x.version,x.deleted);since=r.now;if(!base.has('settings|1'))base.set('settings|1',{v:0,t:JSON.stringify({rates:S.rates,shop:S.shop}),gone:false});document.querySelector('nav').style.display='';last=undefined;status('Saved');draw()}catch{gate('<div style="display:grid;gap:14px;justify-items:start"><p>Could not load the jobs. Check your connection.</p><button id="rt">Try again</button></div>');$('rt').onclick=enter}}
 let who;sb.auth.onAuthStateChange((ev,ses)=>{const u=ses?.user?.email||'';if(u===who)return;who=me=u;setTimeout(()=>u?enter():signin(),0)});
 
-/* ---------- Outlook: brings RFQs and POs in, and sends from Irvin's mailbox ----------
-   Runs only while the app is open. Sign-in is Microsoft's own popup; the app never sees the password. */
-const MS={client:'__MS_CLIENT__',tenant:'__MS_TENANT__'};
-const MS_ON=!/^__/.test(MS.client)&&!/^__/.test(MS.tenant);
-const SCOPES=['Mail.ReadWrite','Mail.Send'];
-let pca=null,acct=null,ms={state:MS_ON?'off':'unset',last:null,busy:false,err:''};
+/* ---------- the shop's email: new mail comes in through the server, and sends go out from the shop's address ----------
+   The server checks the mailbox every few minutes, even with the app closed, and keeps each new message as an .eml file.
+   The app reads those here with the same reader as dropped emails. The password stays on the server. */
+let em={s:null,busy:false,last:0,msg:''};
+const emOn=()=>!!(em.s&&em.s.email&&em.s.has_password);
+const emRedraw=()=>{if(S&&['#inbox','','#rates'].includes(location.hash))draw()};
+async function emLoad(){try{em.s=await rpc('mail_settings_get')}catch{em.s=null}emRedraw()}
+async function emFn(body){const{data,error}=await sb.functions.invoke('mail',{body});if(error){let m='';try{m=(await error.context?.json?.())?.error}catch{}throw new Error(m||'Could not reach the mail service. Check the connection')}return data}
 
-async function msInit(){if(!MS_ON||pca)return;
- pca=new msal.PublicClientApplication({auth:{clientId:MS.client,authority:'https://login.microsoftonline.com/'+MS.tenant,redirectUri:location.origin+'/ms.html'},cache:{cacheLocation:'localStorage'},system:{iframeHashTimeout:10000}});
- await pca.initialize();acct=pca.getAllAccounts()[0]||null;ms.state=acct?'on':'off';msRedraw();if(acct)msPoll()}
-const msRedraw=()=>{if(S&&(location.hash==='#inbox'||location.hash===''))draw()};
+// new messages the server has picked up: read them, keep RFQs, POs and laser prices, and mark them read
+async function emRead(){if(!S||em.busy)return;em.busy=true;
+ try{const rows=await rpc('mail_claim');if(!rows?.length)return;const add=[],keys=[];
+  for(const r of rows){try{const{data,error}=await sb.storage.from('drawings').download(r.path);if(error)throw error;
+    const it=parseEml(await data.text());let pt='';for(const f of it.files)if(/\.pdf$/i.test(f.name)||f.type==='application/pdf')try{pt+='\n'+await pdfText(f)}catch{}
+    const m={id:uid(),gid:r.key,from:it.from,email:it.email,subj:it.subj||'(no subject)',rec:r.received?new Date(r.received).toLocaleDateString('en-CA'):iso(),state:'new',body:it.body||(pt?'':'(no text)'),ptext:pt.trim(),files:[]};
+    if(!S.mail.some(x=>x.gid===r.key)&&readMail(m).kind!=='other'){m.files=await addFiles(it.files);add.push(m)}keys.push(r.key)}
+   catch{/* left for the next round */}}
+  if(add.length)act(pl(add.length,'new email')+' in the Inbox',()=>{S.mail.unshift(...add.reverse())});
+  if(keys.length)await rpc('mail_done',{p_keys:keys})}
+ catch{}finally{em.busy=false}}
+async function emCheck(){if(em.msg==='Checking…')return;em.msg='Checking…';emRedraw();try{const r=await emFn({action:'check'});em.msg=r.error?r.error:'';await emRead()}catch(e){em.msg=e.message}await emLoad()}
+setInterval(()=>{if(document.visibilityState==='visible'&&S){emRead();if(Date.now()-em.last>300000){em.last=Date.now();emLoad()}}},45000);
+addEventListener('focus',()=>{if(S)emRead()});
 
-async function msToken(interactive){if(!acct)throw new Error('no account');
- try{return(await pca.acquireTokenSilent({scopes:SCOPES,account:acct})).accessToken}
- catch(e){if(!interactive){ms.state='again';msRedraw();throw e}return(await pca.acquireTokenPopup({scopes:SCOPES,account:acct})).accessToken}}
+const emWhen=t=>t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+const emBar=()=>{const s=em.s;if(!s)return'';
+ if(!emOn())return`<div class="note" style="margin-bottom:20px"><strong>Bring RFQs and POs in from email</strong><span>Add the shop's email password once under Settings. New RFQs and POs then show up here by themselves, and quotes go out from ${esc(s.email||'the shop email')} with the PDF attached.</span><div class="row"><a href="#rates" class="abtn go">Set up email</a></div></div>`;
+ const bad=em.msg&&em.msg!=='Checking…'?em.msg:s.error;
+ return`<div class="row" style="margin-bottom:16px">${bad?`<span class="flag">Email problem</span><span class="sm">${esc(bad)}</span>`:'<span class="okf">Email connected</span>'}<span class="sm mut">${esc(s.email)}${s.checked_at?' · checked '+esc(emWhen(s.checked_at)):''}</span><button class="txt" data-a="emcheck">${em.msg==='Checking…'?'Checking…':'Check now'}</button></div>`};
+{const d0=drawInbox;drawInbox=function(){d0();$('main').insertAdjacentHTML('afterbegin',emBar())}}
 
-async function msGraph(path,opt={},interactive=false){const t=await msToken(interactive);
- const r=await fetch('https://graph.microsoft.com/v1.0'+path,{...opt,headers:{Authorization:'Bearer '+t,'Content-Type':'application/json',Prefer:'outlook.body-content-type="text"',...opt.headers}});
- if(r.status===401){ms.state='again';msRedraw();throw new Error('401')}
- if(!r.ok)throw new Error(r.status+' '+(await r.text()).slice(0,200));return r.status===202||r.status===204?null:r.json()}
+// Settings: where the password goes in
+const emBox=()=>{const s=em.s||{},v=(k,d)=>esc(String(s[k]??d));
+ return`<section id="emset"><h2 style="margin-bottom:8px">Email</h2><p class="mut" style="margin-bottom:12px">The shop's mailbox. The server checks it every few minutes and sends quotes from it. The password is kept encrypted on the server and is never shown again.</p>
+ <div class="f" style="max-width:640px"><label>Email address<input class="keep" id="em-email" type="email" value="${v('email','')}" autocomplete="off"></label><label>Password<input class="keep" id="em-pass" type="password" autocomplete="new-password" placeholder="${s.has_password?'Saved. Type a new one to change it':'The password Outlook uses'}"></label>
+ <label>Incoming server<input class="keep" id="em-ih" value="${v('imap_host','mail.northlinemetals.ca')}"></label><label>Port<input class="keep" id="em-ip" inputmode="numeric" value="${v('imap_port',993)}"></label>
+ <label>Outgoing server<input class="keep" id="em-sh" value="${v('smtp_host','mail.northlinemetals.ca')}"></label><label>Port<input class="keep" id="em-sp" inputmode="numeric" value="${v('smtp_port',465)}"></label></div>
+ <div class="row" style="margin-top:12px"><button class="go" data-a="emsave">Save and test</button><span id="em-st" class="sm" role="status">${s.has_password?(s.error?'<span class="flag">'+esc(s.error)+'</span>':s.checked_at?'Working. Last checked '+esc(emWhen(s.checked_at)):'Saved'):'Not set up yet'}</span></div></section>`};
+{const d0=drawRates;drawRates=function(){d0();$('main').insertAdjacentHTML('beforeend',emBox())}}
+async function emSave(){const st=$('em-st'),b=document.querySelector('[data-a=emsave]'),g=id=>$(id).value.trim(),pw=$('em-pass').value;
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(g('em-email')))return st.textContent='Enter the email address first.';
+ if(!pw&&!em.s?.has_password){st.textContent='Enter the password first.';return $('em-pass').focus()}
+ b.disabled=true;st.textContent='Saving and testing…';
+ try{em.s=await rpc('mail_settings_set',{p_email:g('em-email'),p_imap_host:g('em-ih'),p_imap_port:+g('em-ip')||993,p_smtp_host:g('em-sh'),p_smtp_port:+g('em-sp')||465,p_password:pw||null});$('em-pass').value='';
+  const t=await emFn({action:'test'});
+  st.innerHTML=t.imap==='ok'&&t.smtp==='ok'?'<span class="okf">Working</span> Incoming and outgoing mail both connected.':
+   [t.imap!=='ok'?'<span class="flag">Incoming</span> '+esc(t.imap||t.error||''):'',t.smtp!=='ok'?'<span class="flag">Outgoing</span> '+esc(t.smtp||''):''].filter(Boolean).join(' ');
+  if(t.imap==='ok')emCheck()}
+ catch(e){st.textContent=e.message||'Not saved. Try again'}finally{b.disabled=false}}
 
-async function msConnect(){if(!pca)return;try{const r=await pca.loginPopup({scopes:SCOPES,prompt:'select_account'});acct=r.account;ms.state='on';ms.err='';
-  // first connection: look back 3 days so this week's RFQs come in too
-  if(!S.shop.mailSince)act('Outlook connected',()=>{S.shop.mailSince=new Date(Date.now()-3*864e5).toISOString()});else toast('Outlook connected',false);
-  msRedraw();msPoll()}catch(e){if(!/user_cancelled|popup_window_error/.test(e?.errorCode||''))toast('Outlook did not connect. Try again',false);else if(/popup_window_error/.test(e?.errorCode||''))toast('Allow pop-ups for this site, then try again',false)}}
-async function msAgain(){try{await msToken(true);ms.state='on';msRedraw();msPoll()}catch{toast('Outlook did not reconnect. Try again',false)}}
-async function msOff(){const a=acct;acct=null;ms.state='off';msRedraw();try{await pca.clearCache({account:a})}catch{}toast('Outlook disconnected on this computer',false)}
-
-const msB64=b=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(String(r.result).split(',')[1]);r.onerror=n;r.readAsDataURL(b)});
-const msBytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-
-// new mail since the last look. Only RFQs, POs and laser prices are kept; everything else is left alone in Outlook
-async function msPoll(){if(ms.state!=='on'||ms.busy||!S)return;ms.busy=true;
- try{const since=S.shop.mailSince||new Date(Date.now()-3*864e5).toISOString(),seen=new Set(S.mail.map(m=>m.gid).filter(Boolean));let newest=since,add=[];
-  const r=await msGraph(`/me/mailFolders/inbox/messages?$filter=receivedDateTime gt ${encodeURIComponent(since)}&$orderby=receivedDateTime asc&$top=40&$select=id,subject,from,receivedDateTime,body,hasAttachments`);
-  for(const m of r.value||[]){if(m.receivedDateTime>newest)newest=m.receivedDateTime;if(seen.has(m.id))continue;
-   const fr=m.from?.emailAddress||{},body=String(m.body?.content||'').replace(/\r/g,'').trim().slice(0,20000);let files=[],pt='';
-   if(m.hasAttachments){const a=await msGraph(`/me/messages/${m.id}/attachments?$select=id,name,size,contentType,isInline`);
-    for(const x of a.value||[])if(x['@odata.type']==='#microsoft.graph.fileAttachment'&&!x.isInline&&x.size<=20971520){const f=await msGraph(`/me/messages/${m.id}/attachments/${x.id}`);if(f.contentBytes)files.push(new File([msBytes(f.contentBytes)],x.name,{type:x.contentType||''}))}
-    for(const f of files)if(/\.pdf$/i.test(f.name)||f.type==='application/pdf')try{pt+='\n'+await pdfText(f)}catch{}}
-   const item={id:uid(),gid:m.id,from:fr.name||fr.address||'',email:fr.address||'',subj:m.subject||'(no subject)',rec:new Date(m.receivedDateTime).toLocaleDateString('en-CA'),state:'new',body:body||(pt?'':'(no text)'),ptext:pt.trim(),files:[]};
-   if(readMail(item).kind==='other')continue;
-   item.files=await addFiles(files);add.push(item)}
-  if(add.length)act(pl(add.length,'new email')+' from Outlook in the Inbox',()=>{S.mail.unshift(...add.reverse());S.shop.mailSince=newest});
-  else if(newest!==since){S.shop.mailSince=newest;store()}
-  ms.last=new Date();ms.err=''}
- catch(e){if(ms.state==='on')ms.err='Could not check Outlook. Trying again shortly'}
- finally{ms.busy=false;msRedraw()}}
-setInterval(()=>{if(document.visibilityState==='visible')msPoll()},60000);
-addEventListener('focus',()=>{if(!ms.last||Date.now()-ms.last>20000)msPoll()});
-
-// the bar at the top of the Inbox
-const msBar=()=>{const t=ms.last?ms.last.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
- if(ms.state==='unset')return'';
- if(ms.state==='off')return`<div class="note" style="margin-bottom:20px"><strong>Bring RFQs and POs in from Outlook</strong><span>Connect Irvin's mailbox once. While the app is open, new RFQs and POs show up here by themselves, and quotes go out from Outlook with the PDF attached.</span><div class="row"><button class="go" data-a="msgo">Connect Outlook</button></div></div>`;
- if(ms.state==='again')return`<div class="note" style="margin-bottom:20px"><strong>Outlook needs you to sign in again</strong><span>Microsoft asks for this now and then. It takes one click.</span><div class="row"><button class="go" data-a="msagain">Reconnect Outlook</button></div></div>`;
- return`<div class="row" style="margin-bottom:16px"><span class="okf">Outlook connected</span><span class="sm mut">${esc(acct?.username||'')}${t?' · checked '+t:''}${ms.err?' · '+esc(ms.err):''}</span>${btn('mscheck',ms.busy?'Checking…':'Check now','txt')}${btn('msoff','Disconnect','txt')}</div>`};
-{const d0=drawInbox;drawInbox=function(){d0();$('main').insertAdjacentHTML('afterbegin',msBar())}}
-
-// sending: straight from Outlook with every file attached, when connected
-{const s0=sendPanel;sendPanel=function(j,d){s0(j,d);if(ms.state!=='on'&&ms.state!=='again')return;const go=$('sq-go'),st=$('sq-st');
-  go.insertAdjacentHTML('beforebegin',`<button class="go" data-a="msend" id="b-msend">Send from Outlook</button>`);go.classList.remove('abtn');go.className='txt';go.textContent='Or open it in Outlook';
-  st.textContent='Goes from '+(acct?.username||'Outlook')+' with the files attached. A copy lands in Sent Items.'}}
-async function msSend(){const b=$('b-msend'),st=$('sq-st'),to=$('sq-to').value.trim();if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)){st.textContent='Enter an email address first.';return $('sq-to').focus()}
+// sending from the shop's address, with every file attached
+const emB64=b=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(String(r.result).split(',')[1]);r.onerror=n;r.readAsDataURL(b)});
+{const s0=sendPanel;sendPanel=function(j,d){s0(j,d);if(!emOn())return;const go=$('sq-go'),st=$('sq-st');
+  go.insertAdjacentHTML('beforebegin',`<button class="go" data-a="emsend" id="b-emsend">Send from ${esc(em.s.email)}</button>`);go.className='txt';go.textContent='Or open it in Outlook';
+  st.textContent='Goes with the files attached. A copy lands in Sent.'}}
+async function emSend(){const b=$('b-emsend'),st=$('sq-st'),to=$('sq-to').value.trim();if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to.split(/[;,]\s*/)[0]||'')){st.textContent='Enter an email address first.';return $('sq-to').focus()}
  const{k,no}=D0.send,j=S.jobs.find(x=>x.no===no);if(!j)return;b.disabled=true;st.textContent='Sending…';
  try{const L=[[pdfName(D0),pdf(D0)],...(k==='lrfq'||k==='lpo'?lzFiles(j).map(f=>[f.name,fget(f)]):[])],att=[];let size=0;
-  for(const[n,p]of L){const bl=await p;size+=bl.size;att.push({'@odata.type':'#microsoft.graph.fileAttachment',name:n,contentType:bl.type||(/\.pdf$/i.test(n)?'application/pdf':'application/octet-stream'),contentBytes:await msB64(bl)})}
-  if(size>3000000){b.disabled=false;st.textContent='The files are too big to send this way. Use "Or open it in Outlook" instead.';return}
-  await msGraph('/me/sendMail',{method:'POST',body:JSON.stringify({message:{subject:$('sq-sub').value,body:{contentType:'Text',content:$('sq-msg').value},toRecipients:to.split(/[;,]\s*/).filter(Boolean).map(a=>({emailAddress:{address:a}})),attachments:att},saveToSentItems:true})},true);
+  for(const[n,p]of L){const bl=await p;size+=bl.size;att.push({name:n,type:bl.type||(/\.pdf$/i.test(n)?'application/pdf':'application/octet-stream'),b64:await emB64(bl)})}
+  if(size>15e6){b.disabled=false;st.textContent='The files are too big to send this way. Use "Or open it in Outlook" instead.';return}
+  const r=await emFn({action:'send',to:to.split(/[;,]\s*/).filter(Boolean),subject:$('sq-sub').value,text:$('sq-msg').value,fromName:S.shop.name,attachments:att});
+  if(r.error)throw new Error(r.error);
   const c=custOf(j.cust);if(k==='lrfq'||k==='lpo'){if(!S.shop.lemail)S.shop.lemail=to}else if(k==='quote'||!j.email){j.email=to;if(c&&!c.email)c.email=to}
-  A.qsent();$('dlg').open&&$('dlg').close();toast('Sent from Outlook to '+to,false)}
- catch(e){b.disabled=false;st.textContent=ms.state==='again'?'Outlook needs you to sign in again. Go to the Inbox and press Reconnect Outlook.':'Not sent. Check the address and your connection, then try again.'}}
+  A.qsent();$('dlg').open&&$('dlg').close();toast('Sent to '+to+(r.copy?'':'. No copy was filed in Sent'),false)}
+ catch(e){b.disabled=false;st.textContent='Not sent. '+(e.message||'Try again.')}}
 
-Object.assign(A,{msgo:msConnect,msagain:msAgain,msoff:msOff,mscheck:()=>{ms.last=null;msPoll()},msend:msSend});
+Object.assign(A,{emcheck:emCheck,emsave:emSave,emsend:emSend});
 // starts once the app has signed in and loaded the jobs
-{const t=setInterval(()=>{if(S&&window.msal){clearInterval(t);msInit().catch(()=>{ms.state='unset'})}},500)}
+{let was=null;setInterval(()=>{if(S&&was!==S){was=S;emLoad().then(emRead)}},700)}
 
 }
