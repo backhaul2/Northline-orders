@@ -162,8 +162,12 @@ const VIEWS={
  done:['Finished orders','Shipped and invoiced.',[['Finished',j=>j.stage==='shipped'&&!!j.invd]]]};
 const viewOf=j=>ix(j)<2?'rfqs':j.stage==='po'?'orders':j.stage==='prod'?'prod':j.stage==='ready'||!j.invd?'ready':'done';
 const ck=(a,no,on,t)=>`<label class="ck"><input type="checkbox" data-a="${a}" data-d="${no}" id="${a}-${no}" ${on?'checked':''}>${t}</label>`;
+// the steel going to the laser shop and coming back, right from the Laser POs list
+function lzMove(j){const L=j.lines.filter(l=>l.laser);if(!L.length||j.lost||ix(j)<2)return'';
+ const home=L.filter(l=>!l.done.lout),away=L.filter(l=>l.done.lout&&!l.done.lin);
+ return(home.length?btn('lzmove','Sent to laser shop','',j.no+'.out'):'')+(away.length?btn('lzmove','Back from laser shop','go',j.no+'.in'):'')+(!home.length&&!away.length?`<span class="okf">Back from laser shop ${ds(L.map(l=>l.done.lin).sort().at(-1))}</span>`:'')}
 function rowExtra(v,k,j){
- if(v==='laser'){const s=j.lpo?.sent;return k?ck('lclose',j.no,1,'Laser shop invoice received'):s?`<span class="sm mut">Laser PO sent ${ds(s)}</span>${laserChip(j)}${ck('lclose',j.no,0,'Laser shop invoice received')}`:`<span class="flag">Laser PO not sent</span>${btn('lposend','Send laser PO','go',j.no)}`}
+ if(v==='laser'){const s=j.lpo?.sent;return k?ck('lclose',j.no,1,'Laser shop invoice received'):s?`<span class="sm mut">Laser PO sent ${ds(s)}</span>${laserChip(j)}${lzMove(j)}${ck('lclose',j.no,0,'Laser shop invoice received')}`:`<span class="flag">Laser PO not sent</span>${btn('lposend','Send laser PO','go',j.no)}`}
  if(v==='ready')return k?`${j.ships.length?`<span class="sm mut">Shipped ${ds(j.ships.at(-1).date)}</span>`:''}${ck('invd',j.no,0,'Invoiced')}${j.ships.some(s=>s.qbx)?'<span class="okf">In QuickBooks file</span>':btn('unship','Not shipped','txt',j.no)}`:`${j.promise?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}${ck('qship',j.no,0,'Shipped')}`;
  if(v==='done')return`<span class="sm mut">Invoiced ${ds(j.invd)}</span>`;
  return`${v==='orders'||v==='prod'?steelChip(j)+laserChip(j):''}${j.lost?'<span class="okf">Didn\'t get it</span>':''}${!j.lost&&flag(j)?`<span class="flag">${esc(flag(j))}</span>`:''}${(v==='orders'||v==='prod')&&j.promise&&!flag(j)?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}${v==='prod'&&!j.lost?btn('qready','Ready to ship','go',j.no):''}`}
@@ -368,6 +372,8 @@ const A={
  match(j){act('PO set to the quoted values',()=>{j.po.lines=j.lines.map(l=>({qty:l.qty,price:l.sent}));j.po.agree=false})},
  release(j){act('Released to production',()=>{const n=diffs(j).length;j.stage='prod';log(j,'PO '+j.po.no+' accepted'+(n?' with agreed changes':'')+' and released to production');ui.open={}})},
  step(j,d){const[i,k]=d.split('.'),l=j.lines[i],was=l.done[k],n=steps(l).find(s=>s[0]===k)[1];act(n+(was?' reopened':' done'),()=>{was?delete l.done[k]:l.done[k]=iso();if(was&&k==='lout')delete l.done.lin;log(j,`Line ${+i+1}: ${n.toLowerCase()} ${was?'reopened':'done'}`);if(!was&&doneAll(j)){j.stage='ready';log(j,'Ready to ship');ui.open={}}});if(j.stage==='ready')toast('All done. Ready to ship')},
+ lzmove(_,d){const[no,w]=d.split('.'),j=S.jobs.find(x=>x.no==no),L=j.lines.map((l,i)=>[l,i]).filter(([l])=>l.laser&&(w==='out'?!l.done.lout:l.done.lout&&!l.done.lin));if(!L.length)return;
+  act(w==='out'?'Marked as sent to the laser shop':'Marked as back from the laser shop',()=>{L.forEach(([l,i])=>{l.done[w==='out'?'lout':'lin']=iso();log(j,`Line ${i+1}: ${w==='out'?'sent to':'back from'} laser shop`)});if(w==='in'&&j.stage==='prod'&&doneAll(j)){j.stage='ready';log(j,'Ready to ship')}})},
  steel(j,d){if(j.steel===d)return;act(d==='need'?'Marked: need to order':STEEL[d],()=>{j.steel=d;if(d!=='order')delete j.steelDue;log(j,'Steel: '+STEEL[d].toLowerCase())})},
  cust(){const c={id:uid(),name:'',contact:'',email:'',phone:'',addr:'',terms:30,notes:''};act('Customer added',()=>{S.custs.push(c);location.hash='#customer-'+c.id})},
  crfq(_,d){const c=S.custs.find(c=>c.id==d);act('RFQ started',()=>{const j=blank();Object.assign(j,{cust:c.name,contact:c.contact,email:c.email,phone:c.phone});S.jobs.unshift(j);location.hash='#job-'+j.no})},
