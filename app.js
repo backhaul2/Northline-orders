@@ -113,7 +113,7 @@ function readMail(m,asPO){
  if(!mesh||!asPO&&!/rfq|quot|pric|cost/i.test(t))return{kind:'other'};
  const las=/laser|\.dxf|cut ?outs?/i,dr=x=>x.match(/(?:dwg|drawing)s?\s*(?:no\.?|#|number)?\s*:?\s*([A-Z0-9][\w-]*\d[\w-]*)/i)?.[1]||x.match(/([\w-]+)\.(?:dxf|dwg|step|stp)\b/i)?.[1]||'';
  const rows=m.body.split('\n').filter(x=>STYR.test(x)||SZ.test(x)),lines=(rows.length?rows:[m.body]).map((x,i)=>{
-  const n='line '+(i+1),st=x.match(STYR),z=x.match(SZ),rest=z?x.replace(z[0],' '):x,qy=rest.match(/(\d[\d,]*)\s*(?:pcs?\b|pieces?|sheets?|panels?|ea\b)/i)||rest.match(/(?:qty|quantity)\s*:?\s*(\d[\d,]*)/i)||(asPO?rest.match(/^\s*(\d[\d,]*)\s+(?!\d+\/)/):null),o={qty:qy?N(qy[1].replace(/,/g,'')):'',s:'',l:''};
+  const n='line '+(i+1),st=x.match(STYR),z=x.match(SZ),rest=z?x.replace(z[0],' '):x,qy=rest.match(/(\d[\d,]*)\s*(?:pcs?\b|pieces?|sheets?|panels?|ea\b)/i)||rest.match(/(?:qty|quantity)\s*:?\s*(\d[\d,]*)/i)||(asPO?rest.match(/^\s*(\d[\d,]*)\s+(?!\d+\/)/):null),o={qty:qy?N(qy[1].replace(/,/g,'')):'',s:'',l:'',raw:rows.length?x.replace(/\s+/g,' ').trim().slice(0,400):''};
   const si=st?STY.findIndex(q=>q.n===st[1].replace(' ','-')+' #'+st[2]):-1;if(si>=0)o.sty=si;else ask.push('Style on '+n+(st?' ('+st[1]+' #'+st[2]+' is not in the style table)':''));
   if(!qy)ask.push('Quantity on '+n);
   if(asPO){const pp=rest.match(/\$\s*(\d[\d,]*(?:\.\d+)?)/)||rest.match(/(?:@|unit price|price)\s*:?\s*\$?\s*(\d[\d,]*(?:\.\d+)?)/i);o.pp=pp?N(pp[1].replace(/,/g,'')):'';if(!pp)ask.push('Price per piece on '+n)}
@@ -187,7 +187,7 @@ function drawJob(j){
  const why=j.stage==='rfq'&&m.length?'Still needed: '+m.join(', '):j.stage==='po'&&!j.po.no.trim()?'Enter the PO number to release this job':j.stage==='po'&&block?'Choose the steel status first':'';
  $('hero').innerHTML=`<h1>${esc(j.cust||'New RFQ')}</h1><p style="font-size:18px;margin-top:6px">Job ${j.no}${j.rev?' · Quote revision '+j.rev:''}${j.po?.no?' · '+(/^po/i.test(j.po.no)?'':'PO ')+esc(j.po.no):''} · <span class="num">${sub(j)?$$(total(j)):'No price yet'}</span></p><ol class="rail">${ST.map((s,i)=>`<li class="${i===k?'cur':i<k?'on':''}">${s[1]}</li>`).join('')}</ol>`;
  const lines=`<div class="items">${j.lines.map((l,i)=>{const c=C[i],key=j.no+'.'+i;if(edit&&!ok(l))(ui.ed??={})[key]??=true;
-  const text=`<span class="it"><strong>${q(oq(j,i))} × ${esc(name(l))}</strong>, ${MAT[l.mat][0].toLowerCase()}, ${esc(size(l))}${l.cut?', sheared to size':''}</span>`,lz=edit?`<label class="ck"><input type="checkbox" id="f-laser-${i}" data-b="lines.${i}.laser" ${l.laser?'checked':''}>Laser cut</label>`:l.laser?'<span class="okf">Laser cut</span>':'',hint=edit&&l.lzHint&&!l.laser?'<span class="sm mut">Mentions laser cutting</span>':'';
+  const text=`<span class="it"><strong>${q(oq(j,i))} × ${esc(name(l))}</strong>, ${MAT[l.mat][0].toLowerCase()}, ${esc(size(l))}${l.cut?', sheared to size':''}${l.raw?`<div class="cw">Customer wrote: “${esc(l.raw)}”</div>`:''}</span>`,lz=edit?`<label class="ck"><input type="checkbox" id="f-laser-${i}" data-b="lines.${i}.laser" ${l.laser?'checked':''}>Laser cut</label>`:l.laser?'<span class="okf">Laser cut</span>':'',hint=edit&&l.lzHint&&!l.laser?'<span class="sm mut">Mentions laser cutting</span>':'';
   if(!edit||!ui.ed?.[key])return`<div class="item">${text}<span class="row">${hint}${lz}${edit?btn('ledit','Edit','txt',i):''}</span></div>`;
   return`<div class="ln"><figure>${mesh(l,i)}<figcaption class="mut sm">Diamonds enlarged</figcaption></figure><div style="display:grid;gap:14px;align-content:start"><div class="row"><h3>Line ${i+1}</h3><span class="sp"></span>${btn('dupl','Copy line','txt',i)}${btn('dell','Remove','txt',i)}</div>
   <label>Type it on one line<input id="qk-${i}" autocomplete="off" placeholder="50 pcs 3/4 #9 flattened 24 x 36"></label>
@@ -197,7 +197,7 @@ function drawJob(j){
  const ask=edit&&j.ask?.length?`<div class="note"><strong>Check these with the customer</strong>${j.ask.map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:'',em=j.mail?`<details><summary style="min-height:44px;cursor:pointer">Original email</summary><pre class="em">${esc(j.mail)}</pre></details>`:'';
  const rfq=ask+(edit?`<div class="f">${inp('Customer','cust',j.cust,'list="custs"')}${inp('Contact','contact',j.contact)}${inp('Email','email',j.email,'type="email"')}${inp('Phone','phone',j.phone,'type="tel"')}</div><div class="f">${inp('Customer RFQ reference','ref',j.ref)}${inp('Quote due','reply',j.reply,'type="date"')}</div>`:`<p>${[j.contact,j.email,j.phone,j.ref&&'Ref. '+j.ref,'Received '+dt(j.rec)].filter(Boolean).map(esc).join(' · ')}</p>`)+lines+(edit?`<div>${btn('addl','Add a line')}</div><label>Notes for this job<textarea id="f-notes" data-b="notes" rows="2">${esc(j.notes)}</textarea></label>`:j.notes?`<p>${esc(j.notes)}</p>`:'')+(j.lines.some(l=>l.laser)?'':fileBox(j))+em;
  const fx=N(j.freight)>0&&!j.sep;
- const qr=j.lines.map((l,i)=>{const u=unit(l,j),f=frp(l,j),c=ok(l)?calc(l):null,lp=edit&&c?lastPrice(j,l):null,pc=per(l)!=='pc'&&u?r2(u*fac(l)):0;return`<tr><td>${i+1}. ${esc(name(l))}${c?`<div class="sm mut">${q(c.net)} lb, ${q(N(l.qty)*N(l.s)*N(l.l)/144,1)} sq ft</div>`:''}${l.laser&&N(l.lz.price)?`<div class="sm mut">Laser shop charges ${$$(N(l.lz.price))} per piece</div>`:''}</td><td class="r">${q(N(l.qty))}</td><td class="r">${edit?`<input id="f-m-${i}" aria-label="Your price, line ${i+1}" data-b="lines.${i}.manual" ${num} placeholder="0.00" value="${esc(l.manual)}">`:$u(fx?u-f:u,l)}${pc?`<div class="sm mut">${$$(pc)} a piece</div>`:''}${fx&&f&&u?`<div class="sm">+ ${$$(f)} freight<br><strong>${$$(u)} on quote</strong></div>`:''}${lp?`<div class="sm mut">Last ${$$(lp.p*fac(lp.l))}, ${ds(lp.d)} ${btn('uselast','Use','txt',i)}</div>`:''}</td><td class="r">${u?$$(amt(l,l.qty,u)):''}</td></tr>`}).join('');
+ const qr=j.lines.map((l,i)=>{const u=unit(l,j),f=frp(l,j),c=ok(l)?calc(l):null,lp=edit&&c?lastPrice(j,l):null,pc=per(l)!=='pc'&&u?r2(u*fac(l)):0;return`<tr><td>${i+1}. ${esc(name(l))}${l.raw?`<div class="cw">Customer wrote: “${esc(l.raw)}”</div>`:''}${c?`<div class="sm mut">${q(c.net)} lb, ${q(N(l.qty)*N(l.s)*N(l.l)/144,1)} sq ft</div>`:''}${l.laser&&N(l.lz.price)?`<div class="sm mut">Laser shop charges ${$$(N(l.lz.price))} per piece</div>`:''}</td><td class="r">${q(N(l.qty))}</td><td class="r">${edit?`<input id="f-m-${i}" aria-label="Your price, line ${i+1}" data-b="lines.${i}.manual" ${num} placeholder="0.00" value="${esc(l.manual)}">`:$u(fx?u-f:u,l)}${pc?`<div class="sm mut">${$$(pc)} a piece</div>`:''}${fx&&f&&u?`<div class="sm">+ ${$$(f)} freight<br><strong>${$$(u)} on quote</strong></div>`:''}${lp?`<div class="sm mut">Last ${$$(lp.p*fac(lp.l))}, ${ds(lp.d)} ${btn('uselast','Use','txt',i)}</div>`:''}</td><td class="r">${u?$$(amt(l,l.qty,u)):''}</td></tr>`}).join('');
  const anyL=j.lines.some(l=>l.laser),qs=j.lines.reduce((t,l)=>t+amt(l,l.qty,unit(l,j)),0),cs=3;
  const quote=`<div class="scroll"><table class="num"><thead><tr><th>Line</th><th class="r">Qty</th><th class="r">${edit||fx?'Your price per piece':'Price per piece'}</th><th class="r">Total</th></tr></thead><tbody>${qr}${exF(j)?`<tr><td colspan="${cs}">Freight</td><td class="r">${$$(exF(j))}</td></tr>`:''}<tr class="tot"><td colspan="${cs}">Quote total before tax${edit&&j.lines.some(l=>l.laser&&!lzOK(l))?' <span class="flag">Laser price still to come</span>':''}</td><td class="r">${$$(qs+exF(j))}</td></tr></tbody></table></div>${edit?`<div class="f">${inp('Freight for the whole order, $','freight',j.freight,num)}${inp('Lead time','lead',j.lead)}</div>${fx?`<p class="mut sm">Freight is added to each price${j.lines.length>1?', split between the lines by weight':''}. The customer sees one price per piece.</p>`:''}`:(j.noquote?`<p>No quote was sent. The prices come from the customer's PO.</p>`:`<p>Sent ${dt(j.sentOn)}, valid until ${dt(add(j.sentOn,R.valid))}. Lead time ${esc(j.lead)}.</p>`)}<div class="row">${m.length?'':btn('doc','Open quote','','quote')}${k===1&&!j.lost?btn('revise','Revise quote'):''}</div>`;
  let h=fileStrip(j)+sec('rfq','RFQ',pl(j.lines.length,'line'),rfq,k===0)+(anyL?laserSec(j,edit):'')+sec('quote','Quote',j.noquote?'No quote, PO only':k?'Sent '+ds(j.sentOn):'Not sent yet',quote,k<2);
@@ -248,7 +248,7 @@ function drawInbox(){
   return`<article class="mail"><div><h3>${esc(m.subj)}</h3><p class="mut sm" style="margin:2px 0 10px">${esc(m.from)} · ${ds(m.rec)}</p><pre>${esc(m.body)}</pre>${m.files?.length?`<p class="sm" style="margin-top:10px"><strong>Attached:</strong> ${m.files.map(f=>esc(f.name)).join(', ')}</p>`:''}</div><div class="got">${g}</div></article>`};
  const ap=S.jobs.filter(lzNeeds);
  $('main').innerHTML=`${ap.map(j=>`<article class="mail"><div><h3>Laser cutting for job ${j.no}</h3><p>${esc(j.cust||'New customer')}</p><p style="margin-top:8px"><a href="#job-${j.no}" style="color:var(--link)">Open the job to change it</a></p></div>${lzCard(j)}</article>`).join('')}${on.map(card).join('')||'<p style="padding:24px 0">Nothing waiting. New RFQs and laser prices show up here.</p>'}
- <label id="drop" class="drop"><input type="file" id="dropin" multiple><strong>Drop RFQs and POs here</strong><span>Emails dragged from Outlook, or PDF, drawing and picture files. Or tap to choose them.</span></label><p class="sm mut" style="margin-top:8px">From Outlook on the web, download the attachment first, then drop it here.</p><section style="padding:28px 0;display:grid;gap:12px"><h2>Add an email</h2><p>Outlook is not connected yet, so paste RFQs and laser prices here.</p><label>Email text, with the From and Subject lines if you have them<textarea id="paste" rows="6">${esc(ui.paste||'')}</textarea></label>${ui.up?.length?`<p class="sm"><strong>Attached:</strong> ${ui.up.map(f=>esc(f.name)).join(', ')}</p>`:''}<div class="row">${upBtn('up-mail','Add its attachments')}${btn('paste','Read this email','go')}</div></section>
+ <label id="drop" class="drop"><input type="file" id="dropin" multiple><strong>Drop RFQs and POs here</strong><span>Emails dragged from Outlook, or PDF, drawing and picture files. Or tap to choose them.</span></label><p class="sm mut" style="margin-top:8px">From Outlook on the web, download the attachment first, then drop it here.</p><section style="padding:28px 0;display:grid;gap:12px"><h2>Paste an email</h2><p>For an email that did not come in by itself, paste it here.</p><label>Email text, with the From and Subject lines if you have them<textarea id="paste" rows="6">${esc(ui.paste||'')}</textarea></label>${ui.up?.length?`<p class="sm"><strong>Attached:</strong> ${ui.up.map(f=>esc(f.name)).join(', ')}</p>`:''}<div class="row">${upBtn('up-mail','Add its attachments')}${btn('paste','Read this email','go')}</div></section>
  ${off.length?`<h2>Set aside</h2>${off.map(([m,r])=>`<div class="row" style="padding:12px 0;border-bottom:1px solid var(--line)"><div><strong>${esc(m.subj)}</strong><br><span class="mut sm">${esc(m.from)} · ${m.job?`<a href="#job-${m.job}" style="color:var(--link)">Job ${m.job}</a>`:r.kind==='other'?'No expanded metal request found':'Dismissed'}</span></div><span class="sp"></span>${m.job?'':r.kind==='other'?btn('force','Start a job anyway','',m.id):btn('back','Put back','',m.id)}</div>`).join('')}`:''}
  `;
 }
@@ -466,4 +466,82 @@ document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target
  if(f.id==='pwf'){const{error}=await sb.auth.updateUser({password:$('np').value});if(!error)$('np').value='';toast(error?'Password not changed: '+error.message:'Password changed',false)}});
 async function enter(){gate('<p>Loading jobs</p>');try{const r=await rpc('changes_since',{p_since:null});if(!r.member)return locked();S=fresh();base=new Map();for(const x of r.rows)take(x.kind+'|'+x.key,x.data,x.version,x.deleted);since=r.now;if(!base.has('settings|1'))base.set('settings|1',{v:0,t:JSON.stringify({rates:S.rates,shop:S.shop}),gone:false});document.querySelector('nav').style.display='';last=undefined;status('Saved');draw()}catch{gate('<div style="display:grid;gap:14px;justify-items:start"><p>Could not load the jobs. Check your connection.</p><button id="rt">Try again</button></div>');$('rt').onclick=enter}}
 let who;sb.auth.onAuthStateChange((ev,ses)=>{const u=ses?.user?.email||'';if(u===who)return;who=me=u;setTimeout(()=>u?enter():signin(),0)});
+
+/* ---------- Outlook: brings RFQs and POs in, and sends from Irvin's mailbox ----------
+   Runs only while the app is open. Sign-in is Microsoft's own popup; the app never sees the password. */
+const MS={client:'__MS_CLIENT__',tenant:'__MS_TENANT__'};
+const MS_ON=!/^__/.test(MS.client)&&!/^__/.test(MS.tenant);
+const SCOPES=['Mail.ReadWrite','Mail.Send'];
+let pca=null,acct=null,ms={state:MS_ON?'off':'unset',last:null,busy:false,err:''};
+
+async function msInit(){if(!MS_ON||pca)return;
+ pca=new msal.PublicClientApplication({auth:{clientId:MS.client,authority:'https://login.microsoftonline.com/'+MS.tenant,redirectUri:location.origin+'/ms.html'},cache:{cacheLocation:'localStorage'},system:{iframeHashTimeout:10000}});
+ await pca.initialize();acct=pca.getAllAccounts()[0]||null;ms.state=acct?'on':'off';msRedraw();if(acct)msPoll()}
+const msRedraw=()=>{if(S&&(location.hash==='#inbox'||location.hash===''))draw()};
+
+async function msToken(interactive){if(!acct)throw new Error('no account');
+ try{return(await pca.acquireTokenSilent({scopes:SCOPES,account:acct})).accessToken}
+ catch(e){if(!interactive){ms.state='again';msRedraw();throw e}return(await pca.acquireTokenPopup({scopes:SCOPES,account:acct})).accessToken}}
+
+async function msGraph(path,opt={},interactive=false){const t=await msToken(interactive);
+ const r=await fetch('https://graph.microsoft.com/v1.0'+path,{...opt,headers:{Authorization:'Bearer '+t,'Content-Type':'application/json',Prefer:'outlook.body-content-type="text"',...opt.headers}});
+ if(r.status===401){ms.state='again';msRedraw();throw new Error('401')}
+ if(!r.ok)throw new Error(r.status+' '+(await r.text()).slice(0,200));return r.status===202||r.status===204?null:r.json()}
+
+async function msConnect(){if(!pca)return;try{const r=await pca.loginPopup({scopes:SCOPES,prompt:'select_account'});acct=r.account;ms.state='on';ms.err='';
+  // first connection: look back 3 days so this week's RFQs come in too
+  if(!S.shop.mailSince)act('Outlook connected',()=>{S.shop.mailSince=new Date(Date.now()-3*864e5).toISOString()});else toast('Outlook connected',false);
+  msRedraw();msPoll()}catch(e){if(!/user_cancelled|popup_window_error/.test(e?.errorCode||''))toast('Outlook did not connect. Try again',false);else if(/popup_window_error/.test(e?.errorCode||''))toast('Allow pop-ups for this site, then try again',false)}}
+async function msAgain(){try{await msToken(true);ms.state='on';msRedraw();msPoll()}catch{toast('Outlook did not reconnect. Try again',false)}}
+async function msOff(){const a=acct;acct=null;ms.state='off';msRedraw();try{await pca.clearCache({account:a})}catch{}toast('Outlook disconnected on this computer',false)}
+
+const msB64=b=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(String(r.result).split(',')[1]);r.onerror=n;r.readAsDataURL(b)});
+const msBytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+
+// new mail since the last look. Only RFQs, POs and laser prices are kept; everything else is left alone in Outlook
+async function msPoll(){if(ms.state!=='on'||ms.busy||!S)return;ms.busy=true;
+ try{const since=S.shop.mailSince||new Date(Date.now()-3*864e5).toISOString(),seen=new Set(S.mail.map(m=>m.gid).filter(Boolean));let newest=since,add=[];
+  const r=await msGraph(`/me/mailFolders/inbox/messages?$filter=receivedDateTime gt ${encodeURIComponent(since)}&$orderby=receivedDateTime asc&$top=40&$select=id,subject,from,receivedDateTime,body,hasAttachments`);
+  for(const m of r.value||[]){if(m.receivedDateTime>newest)newest=m.receivedDateTime;if(seen.has(m.id))continue;
+   const fr=m.from?.emailAddress||{},body=String(m.body?.content||'').replace(/\r/g,'').trim().slice(0,20000);let files=[],pt='';
+   if(m.hasAttachments){const a=await msGraph(`/me/messages/${m.id}/attachments?$select=id,name,size,contentType,isInline`);
+    for(const x of a.value||[])if(x['@odata.type']==='#microsoft.graph.fileAttachment'&&!x.isInline&&x.size<=20971520){const f=await msGraph(`/me/messages/${m.id}/attachments/${x.id}`);if(f.contentBytes)files.push(new File([msBytes(f.contentBytes)],x.name,{type:x.contentType||''}))}
+    for(const f of files)if(/\.pdf$/i.test(f.name)||f.type==='application/pdf')try{pt+='\n'+await pdfText(f)}catch{}}
+   const item={id:uid(),gid:m.id,from:fr.name||fr.address||'',email:fr.address||'',subj:m.subject||'(no subject)',rec:new Date(m.receivedDateTime).toLocaleDateString('en-CA'),state:'new',body:body||(pt?'':'(no text)'),ptext:pt.trim(),files:[]};
+   if(readMail(item).kind==='other')continue;
+   item.files=await addFiles(files);add.push(item)}
+  if(add.length)act(pl(add.length,'new email')+' from Outlook in the Inbox',()=>{S.mail.unshift(...add.reverse());S.shop.mailSince=newest});
+  else if(newest!==since){S.shop.mailSince=newest;store()}
+  ms.last=new Date();ms.err=''}
+ catch(e){if(ms.state==='on')ms.err='Could not check Outlook. Trying again shortly'}
+ finally{ms.busy=false;msRedraw()}}
+setInterval(()=>{if(document.visibilityState==='visible')msPoll()},60000);
+addEventListener('focus',()=>{if(!ms.last||Date.now()-ms.last>20000)msPoll()});
+
+// the bar at the top of the Inbox
+const msBar=()=>{const t=ms.last?ms.last.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
+ if(ms.state==='unset')return'';
+ if(ms.state==='off')return`<div class="note" style="margin-bottom:20px"><strong>Bring RFQs and POs in from Outlook</strong><span>Connect Irvin's mailbox once. While the app is open, new RFQs and POs show up here by themselves, and quotes go out from Outlook with the PDF attached.</span><div class="row"><button class="go" data-a="msgo">Connect Outlook</button></div></div>`;
+ if(ms.state==='again')return`<div class="note" style="margin-bottom:20px"><strong>Outlook needs you to sign in again</strong><span>Microsoft asks for this now and then. It takes one click.</span><div class="row"><button class="go" data-a="msagain">Reconnect Outlook</button></div></div>`;
+ return`<div class="row" style="margin-bottom:16px"><span class="okf">Outlook connected</span><span class="sm mut">${esc(acct?.username||'')}${t?' · checked '+t:''}${ms.err?' · '+esc(ms.err):''}</span>${btn('mscheck',ms.busy?'Checking…':'Check now','txt')}${btn('msoff','Disconnect','txt')}</div>`};
+{const d0=drawInbox;drawInbox=function(){d0();$('main').insertAdjacentHTML('afterbegin',msBar())}}
+
+// sending: straight from Outlook with every file attached, when connected
+{const s0=sendPanel;sendPanel=function(j,d){s0(j,d);if(ms.state!=='on'&&ms.state!=='again')return;const go=$('sq-go'),st=$('sq-st');
+  go.insertAdjacentHTML('beforebegin',`<button class="go" data-a="msend" id="b-msend">Send from Outlook</button>`);go.classList.remove('abtn');go.className='txt';go.textContent='Or open it in Outlook';
+  st.textContent='Goes from '+(acct?.username||'Outlook')+' with the files attached. A copy lands in Sent Items.'}}
+async function msSend(){const b=$('b-msend'),st=$('sq-st'),to=$('sq-to').value.trim();if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)){st.textContent='Enter an email address first.';return $('sq-to').focus()}
+ const{k,no}=D0.send,j=S.jobs.find(x=>x.no===no);if(!j)return;b.disabled=true;st.textContent='Sending…';
+ try{const L=[[pdfName(D0),pdf(D0)],...(k==='lrfq'||k==='lpo'?lzFiles(j).map(f=>[f.name,fget(f)]):[])],att=[];let size=0;
+  for(const[n,p]of L){const bl=await p;size+=bl.size;att.push({'@odata.type':'#microsoft.graph.fileAttachment',name:n,contentType:bl.type||(/\.pdf$/i.test(n)?'application/pdf':'application/octet-stream'),contentBytes:await msB64(bl)})}
+  if(size>3000000){b.disabled=false;st.textContent='The files are too big to send this way. Use "Or open it in Outlook" instead.';return}
+  await msGraph('/me/sendMail',{method:'POST',body:JSON.stringify({message:{subject:$('sq-sub').value,body:{contentType:'Text',content:$('sq-msg').value},toRecipients:to.split(/[;,]\s*/).filter(Boolean).map(a=>({emailAddress:{address:a}})),attachments:att},saveToSentItems:true})},true);
+  const c=custOf(j.cust);if(k==='lrfq'||k==='lpo'){if(!S.shop.lemail)S.shop.lemail=to}else if(k==='quote'||!j.email){j.email=to;if(c&&!c.email)c.email=to}
+  A.qsent();$('dlg').open&&$('dlg').close();toast('Sent from Outlook to '+to,false)}
+ catch(e){b.disabled=false;st.textContent=ms.state==='again'?'Outlook needs you to sign in again. Go to the Inbox and press Reconnect Outlook.':'Not sent. Check the address and your connection, then try again.'}}
+
+Object.assign(A,{msgo:msConnect,msagain:msAgain,msoff:msOff,mscheck:()=>{ms.last=null;msPoll()},msend:msSend});
+// starts once the app has signed in and loaded the jobs
+{const t=setInterval(()=>{if(S&&window.msal){clearInterval(t);msInit().catch(()=>{ms.state='unset'})}},500)}
+
 }
