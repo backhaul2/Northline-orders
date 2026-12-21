@@ -478,14 +478,18 @@ async function emFn(body){const{data,error}=await sb.functions.invoke('mail',{bo
 
 // new messages the server has picked up: read them, keep RFQs, POs and laser prices, and mark them read
 async function emRead(){if(!S||em.busy)return;em.busy=true;
- try{const rows=await rpc('mail_claim');if(!rows?.length)return;const add=[],keys=[];
+ try{const rows=await rpc('mail_claim');if(!rows?.length)return;const add=[],keys=[];let bad=0;
   for(const r of rows){try{const{data,error}=await sb.storage.from('drawings').download(r.path);if(error)throw error;
     const it=parseEml(await data.text());let pt='';for(const f of it.files)if(/\.pdf$/i.test(f.name)||f.type==='application/pdf')try{pt+='\n'+await pdfText(f)}catch{}
     const m={id:uid(),gid:r.key,from:it.from,email:it.email,subj:it.subj||'(no subject)',rec:r.received?new Date(r.received).toLocaleDateString('en-CA'):iso(),state:'new',body:it.body||(pt?'':'(no text)'),ptext:pt.trim(),files:[]};
     if(!S.mail.some(x=>x.gid===r.key)&&readMail(m).kind!=='other'){m.files=await addFiles(it.files);add.push(m)}keys.push(r.key)}
-   catch{/* left for the next round */}}
-  if(add.length)act(pl(add.length,'new email')+' in the Inbox',()=>{S.mail.unshift(...add.reverse())});
-  if(keys.length)await rpc('mail_done',{p_keys:keys})}
+   // tried three times and still unreadable: let it go, and say so
+   catch{if(r.tries>=3){keys.push(r.key);bad++}}}
+  // no Undo here: the server has already handed these over, so undoing would lose them
+  if(add.length){S.mail.unshift(...add.reverse());store();draw();toast(pl(add.length,'new email')+' in the Inbox',false)}
+  if(bad)setTimeout(()=>toast(pl(bad,'email')+' could not be read. Look for '+(bad>1?'them':'it')+' in Outlook',false),add.length?4000:0);
+  // the stored copies go now: what was kept lives on in the app, the rest was never wanted
+  if(keys.length)await emFn({action:'forget',keys})}
  catch{}finally{em.busy=false}}
 async function emCheck(){if(em.msg==='Checking…')return;em.msg='Checking…';emRedraw();try{const r=await emFn({action:'check'});em.msg=r.error?r.error:'';await emRead()}catch(e){em.msg=e.message}await emLoad()}
 setInterval(()=>{if(document.visibilityState==='visible'&&S){emRead();if(Date.now()-em.last>300000){em.last=Date.now();emLoad()}}},45000);
@@ -494,8 +498,10 @@ addEventListener('focus',()=>{if(S)emRead()});
 const emWhen=t=>t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
 const emBar=()=>{const s=em.s;if(!s)return'';
  if(!emOn())return`<div class="note" style="margin-bottom:20px"><strong>Bring RFQs and POs in from email</strong><span>Add the shop's email password once under Settings. New RFQs and POs then show up here by themselves, and quotes go out from ${esc(s.email||'the shop email')} with the PDF attached.</span><div class="row"><a href="#rates" class="abtn go">Set up email</a></div></div>`;
- const bad=em.msg&&em.msg!=='Checking…'?em.msg:s.error;
+ const bad=em.msg&&em.msg!=='Checking…'?em.msg:s.error||(emStale()?'Not checked for over half an hour':'');
  return`<div class="row" style="margin-bottom:16px">${bad?`<span class="flag">Email problem</span><span class="sm">${esc(bad)}</span>`:'<span class="okf">Email connected</span>'}<span class="sm mut">${esc(s.email)}${s.checked_at?' · checked '+esc(emWhen(s.checked_at)):''}</span><button class="txt" data-a="emcheck">${em.msg==='Checking…'?'Checking…':'Check now'}</button></div>`};
+const emStale=()=>emOn()&&(em.s.error||(em.s.checked_at&&Date.now()-new Date(em.s.checked_at)>1800000));
+{const d0=draw;draw=function(){d0();if(S&&emStale()&&location.hash!=='#inbox'&&location.hash!==''&&!$('emwarn'))$('main')?.insertAdjacentHTML('afterbegin',`<div id="emwarn" class="note" style="margin-bottom:16px"><strong>Email isn't coming in</strong><span>${esc(em.s.error||'The mailbox has not been checked for over half an hour.')}</span><div class="row"><a href="#rates" class="abtn">Check the email settings</a></div></div>`)}}
 {const d0=drawInbox;drawInbox=function(){d0();$('main').insertAdjacentHTML('afterbegin',emBar())}}
 
 // Settings: where the password goes in
