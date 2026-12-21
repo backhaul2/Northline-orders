@@ -543,4 +543,38 @@ Object.assign(A,{emcheck:emCheck,emsave:emSave,emsend:emSend});
 // starts once the app has signed in and loaded the jobs
 {let was=null;setInterval(()=>{if(S&&was!==S){was=S;emLoad().then(emRead)}},700)}
 
+/* ---------- QuickBooks Online: invoices go straight in, instead of through a downloaded file ---------- */
+let qb={s:null,busy:false};
+async function qbFn(body){const{data,error}=await sb.functions.invoke('qbo',{body});if(error){let m='';try{m=(await error.context?.json?.())?.error}catch{}throw new Error(m||'Could not reach QuickBooks. Check the connection')}if(data?.error)throw new Error(data.error);return data}
+async function qbLoad(){try{qb.s=await qbFn({action:'status'})}catch{qb.s=null}if(S&&['#rates','#ready'].includes(location.hash))draw()}
+const qbOn=()=>!!qb.s?.connected;
+
+// what Intuit says when it sends Irvin back
+{const r=new URLSearchParams(location.search).get('qbo');if(r){history.replaceState(null,'',location.pathname+location.hash);
+ setTimeout(()=>toast({ok:'QuickBooks connected',cancelled:'QuickBooks was not connected',expired:'That took too long. Press Connect QuickBooks again',error:'QuickBooks did not connect. Try again'}[r]||'QuickBooks did not connect',false),1500)}}
+
+// Settings
+const qbBox=()=>{const s=qb.s;
+ return`<section id="qbset"><h2 style="margin-bottom:8px">QuickBooks</h2><p class="mut" style="margin-bottom:12px">Shipped orders go into QuickBooks Online as invoices. You send them from QuickBooks as usual.</p>
+ ${!s?'<p class="mut">Checking…</p>':s.connected?`<div class="row"><span class="okf">Connected</span><span>${esc(s.company||'')}</span>${s.env!=='production'?'<span class="flag">Test company</span>':''}<button class="txt" data-a="qboff">Disconnect</button></div>`:
+  s.ready?`<div class="row"><button class="go" data-a="qbgo">Connect QuickBooks</button><span class="sm mut">Sign in to QuickBooks and pick the shop's company.</span></div>`:'<p class="mut">Not set up yet.</p>'}</section>`};
+{const d0=drawRates;drawRates=function(){d0();$('main').insertAdjacentHTML('beforeend',qbBox())}}
+async function qbGo(){try{const r=await qbFn({action:'start'});location.href=r.url}catch(e){toast(e.message,false)}}
+async function qbOff(){if(!confirm('Disconnect QuickBooks? Invoices already in QuickBooks stay there.'))return;try{await qbFn({action:'disconnect'});toast('QuickBooks disconnected',false)}catch(e){toast(e.message,false)}qbLoad()}
+
+// Ready to ship: one button puts every shipped, not-yet-invoiced order into QuickBooks
+{const d0=draw;draw=function(){d0();if(!S||location.hash!=='#ready'||!qbOn())return;const b=document.querySelector('[data-a=qbo]');if(!b||document.getElementById('b-qbsend'))return;
+  b.insertAdjacentHTML('beforebegin',`<button class="go" data-a="qbsend" id="b-qbsend">${qb.busy?'Sending…':'Send to QuickBooks'}</button>`);b.className='txt';b.textContent='Or download a file'}}
+async function qbSend(){if(qb.busy)return;const X=toQB();if(!X.length)return toast('Nothing to send',false);qb.busy=true;draw();let ok=0,err='';
+ for(const x of X){try{const r=await qbFn({action:'invoice',invoice:{no:x.no,date:x.s.date,due:x.due,po:x.j.po?.no||'',taxcode:S.shop.taxcode||'HST ON',freight:x.fr||0,
+   customer:{name:x.j.cust,email:x.mail,addr:custOf(x.j.cust)?.addr||''},
+   lines:x.L.map(y=>({desc:desc(y.l)+(per(y.l)==='pc'?'':', '+q(y.qty)+' pcs'),qty:r3(y.qty*fac(y.l)),rate:op(x.j,y.n),amount:y.a}))}});
+   // in QuickBooks now: mark it, and once every shipment on the order is in, the order is finished
+   x.s.qbx=true;x.s.qbid=r.id;log(x.j,'Invoice '+x.no+(r.already?' was already in':' sent to')+' QuickBooks');if(x.j.stage==='shipped'&&x.j.ships.every(s=>s.qbx))x.j.invd??=iso();ok++}
+  catch(e){err=e.message;break}}
+ qb.busy=false;store();draw();toast(ok?pl(ok,'invoice')+' in QuickBooks'+(err?'. Stopped at the next one: '+err:'. Open QuickBooks to send them'):'Not sent. '+err,false)}
+
+Object.assign(A,{qbgo:qbGo,qboff:qbOff,qbsend:qbSend});
+{let was=null;setInterval(()=>{if(S&&was!==S){was=S;qbLoad()}},800)}
+
 }
