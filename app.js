@@ -156,18 +156,19 @@ const lzJob=j=>!j.lost&&ix(j)>=2&&j.lines.some(l=>l.laser);
 const VIEWS={
  rfqs:['Customer RFQs','Quotes waiting to hear back, and the ones that turned into orders.',[['Open RFQs',j=>ix(j)<2],['Got the job',j=>ix(j)>=2]]],
  laser:['Laser POs','Purchase orders to the laser shop. Close one when their invoice is in.',[['Open',j=>lzJob(j)&&!j.lpo?.closed],['Closed',j=>lzJob(j)&&!!j.lpo?.closed]]],
- orders:['Open orders','Orders in the shop, by whether the steel is here.',[['Steel here',j=>!j.lost&&(j.stage==='po'||j.stage==='prod')&&j.steel==='hand'],['Steel to order',j=>!j.lost&&(j.stage==='po'||j.stage==='prod')&&j.steel!=='hand']]],
+ orders:['Open orders','Orders waiting to be released to production, by whether the steel is here.',[['Steel here',j=>!j.lost&&j.stage==='po'&&j.steel==='hand'],['Steel to order',j=>!j.lost&&j.stage==='po'&&j.steel!=='hand']]],
+ prod:['In production','Orders released to the shop floor.',[['In the shop',j=>!j.lost&&j.stage==='prod'&&!atLaser(j).length],['At the laser shop',j=>!j.lost&&j.stage==='prod'&&atLaser(j).length>0]]],
  ready:['Ready to ship','Tick Shipped when it goes out, then Invoiced once it is billed.',[['Ready to ship',j=>j.stage==='ready'],['Shipped, not invoiced',j=>j.stage==='shipped'&&!j.invd]]],
  done:['Finished orders','Shipped and invoiced.',[['Finished',j=>j.stage==='shipped'&&!!j.invd]]]};
-const viewOf=j=>ix(j)<2?'rfqs':j.stage==='po'||j.stage==='prod'?'orders':j.stage==='ready'||!j.invd?'ready':'done';
+const viewOf=j=>ix(j)<2?'rfqs':j.stage==='po'?'orders':j.stage==='prod'?'prod':j.stage==='ready'||!j.invd?'ready':'done';
 const ck=(a,no,on,t)=>`<label class="ck"><input type="checkbox" data-a="${a}" data-d="${no}" id="${a}-${no}" ${on?'checked':''}>${t}</label>`;
 function rowExtra(v,k,j){
  if(v==='laser'){const s=j.lpo?.sent;return k?ck('lclose',j.no,1,'Laser shop invoice received'):s?`<span class="sm mut">Laser PO sent ${ds(s)}</span>${laserChip(j)}${ck('lclose',j.no,0,'Laser shop invoice received')}`:`<span class="flag">Laser PO not sent</span>${btn('lposend','Send laser PO','go',j.no)}`}
  if(v==='ready')return k?`${j.ships.length?`<span class="sm mut">Shipped ${ds(j.ships.at(-1).date)}</span>`:''}${ck('invd',j.no,0,'Invoiced')}${j.ships.some(s=>s.qbx)?'<span class="okf">In QuickBooks file</span>':btn('unship','Not shipped','txt',j.no)}`:`${j.promise?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}${ck('qship',j.no,0,'Shipped')}`;
  if(v==='done')return`<span class="sm mut">Invoiced ${ds(j.invd)}</span>`;
- return`${v==='orders'?steelChip(j)+laserChip(j):''}${j.lost?'<span class="okf">Didn\'t get it</span>':''}${!j.lost&&flag(j)?`<span class="flag">${esc(flag(j))}</span>`:''}${v==='orders'&&j.promise&&!flag(j)?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}`}
+ return`${v==='orders'||v==='prod'?steelChip(j)+laserChip(j):''}${j.lost?'<span class="okf">Didn\'t get it</span>':''}${!j.lost&&flag(j)?`<span class="flag">${esc(flag(j))}</span>`:''}${(v==='orders'||v==='prod')&&j.promise&&!flag(j)?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}`}
 const jrow=(j,v,k)=>`<div class="jr"><div class="t"><a href="#job-${j.no}"><h3>${esc(j.cust||'New customer')}</h3></a><span class="num">${sub(j)?$0(total(j)):'<span class="mut sm">No price yet</span>'}</span></div><span class="mut sm">Job ${j.no}${j.po?.no?' · '+(/^po/i.test(j.po.no)?'':'PO ')+esc(j.po.no):''}</span><div class="sm">${j.lines.slice(0,2).map((l,i)=>`${q(oq(j,i))} × ${esc(name(l))}${l.laser?', laser cut':''}`).join('<br>')}${j.lines.length>2?'<br>and '+pl(j.lines.length-2,'more line'):''}</div><div class="row">${rowExtra(v,k,j)}</div></div>`;
-function drawSide(cv){$('side').innerHTML=Object.entries(VIEWS).map(([k,[t,,L]])=>{const n=k==='done'?0:S.jobs.filter(L[0][1]).length+(k==='ready'?S.jobs.filter(L[1][1]).length:0);return`<a href="#${k}" ${k===cv?'aria-current="page"':''}>${k==='laser'?'Laser POs':t}${n?`<b>${n}</b>`:''}</a>`}).join('')}
+function drawSide(cv){$('side').innerHTML=Object.entries(VIEWS).map(([k,[t,,L]])=>{const n=k==='done'?0:S.jobs.filter(L[0][1]).length+(k==='ready'||k==='orders'||k==='prod'?S.jobs.filter(L[1][1]).length:0);return`<a href="#${k}" ${k===cv?'aria-current="page"':''}>${k==='laser'?'Laser POs':t}${n?`<b>${n}</b>`:''}</a>`}).join('')}
 function drawList(){
  const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'rfqs',[title,note,L]=VIEWS[v];drawSide(v);
  $('hero').innerHTML=`<h1>${title}</h1><p style="font-size:18px;margin-top:6px">${note}</p>`;
