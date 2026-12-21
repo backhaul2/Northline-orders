@@ -153,9 +153,11 @@ const sec=(k,t,sum,body,open)=>`<details class="sec" data-k="${k}" ${(ui.open[k]
 const btn=(a,t,c='',d='')=>`<button data-a="${a}" id="b-${a}${d!==''?'-'+esc(d):''}" class="${c}" ${d!==''?`data-d="${esc(d)}"`:''}>${t}</button>`;
 
 const lzJob=j=>!j.lost&&ix(j)>=2&&j.lines.some(l=>l.laser);
+// filled: every laser line is back from the laser shop (or the PO was closed before this list existed)
+const lzFilled=j=>!!j.lpo?.closed||j.lines.filter(l=>l.laser).every(l=>l.done?.lin);
 const VIEWS={
  rfqs:['Customer RFQs','Quotes waiting to hear back, and the ones that turned into orders.',[['Open RFQs',j=>ix(j)<2],['Got the job',j=>ix(j)>=2]]],
- laser:['Laser POs','Purchase orders to the laser shop. Close one when their invoice is in.',[['Open',j=>lzJob(j)&&!j.lpo?.closed],['Closed',j=>lzJob(j)&&!!j.lpo?.closed]]],
+ laser:['Laser POs','Purchase orders to the laser shop: to send, sent, and filled once the steel is back.',[['POs to send',j=>lzJob(j)&&!j.lpo?.sent&&!lzFilled(j)],['POs sent',j=>lzJob(j)&&!!j.lpo?.sent&&!lzFilled(j)],['POs filled',j=>lzJob(j)&&lzFilled(j)]]],
  orders:['Open orders','Orders waiting to be released to production, by whether the steel is here.',[['Steel here',j=>!j.lost&&j.stage==='po'&&j.steel==='hand'],['Steel to order',j=>!j.lost&&j.stage==='po'&&j.steel!=='hand']]],
  prod:['In production','Orders released to the shop floor.',[['In the shop',j=>!j.lost&&j.stage==='prod'&&!atLaser(j).length],['At the laser shop',j=>!j.lost&&j.stage==='prod'&&atLaser(j).length>0]]],
  ready:['Ready to ship','Tick Shipped when it goes out, then Invoiced once it is billed.',[['Ready to ship',j=>j.stage==='ready'],['Shipped, not invoiced',j=>j.stage==='shipped'&&!j.invd]]],
@@ -167,7 +169,10 @@ function lzMove(j){const L=j.lines.filter(l=>l.laser);if(!L.length||j.lost||ix(j
  const home=L.filter(l=>!l.done.lout),away=L.filter(l=>l.done.lout&&!l.done.lin);
  return(home.length?btn('lzmove','Sent to laser shop','',j.no+'.out'):'')+(away.length?btn('lzmove','Back from laser shop','go',j.no+'.in'):'')+(!home.length&&!away.length?`<span class="okf">Back from laser shop ${ds(L.map(l=>l.done.lin).sort().at(-1))}</span>`:'')}
 function rowExtra(v,k,j){
- if(v==='laser'){const s=j.lpo?.sent;return k?ck('lclose',j.no,1,'Laser shop invoice received'):s?`<span class="sm mut">Laser PO sent ${ds(s)}</span>${laserChip(j)}${lzMove(j)}${ck('lclose',j.no,0,'Laser shop invoice received')}`:`<span class="flag">Laser PO not sent</span>${btn('lposend','Send laser PO','go',j.no)}`}
+ if(v==='laser'){const s=j.lpo?.sent,back=j.lines.filter(l=>l.laser).map(l=>l.done?.lin).filter(Boolean).sort().at(-1);
+  if(k===0)return`<span class="flag">Laser PO not sent</span>${btn('lposend','Send laser PO','go',j.no)}`;
+  if(k===1)return`<span class="sm mut">Laser PO sent ${ds(s)}</span>${laserChip(j)}${lzMove(j)}`;
+  return`${back?`<span class="okf">Back ${ds(back)}</span>`:''}${ck('lclose',j.no,!!j.lpo?.closed,'Laser shop invoice received')}`}
  if(v==='ready')return k?`${j.ships.length?`<span class="sm mut">Shipped ${ds(j.ships.at(-1).date)}</span>`:''}${ck('invd',j.no,0,'Invoiced')}${j.ships.some(s=>s.qbx)?'<span class="okf">In QuickBooks file</span>':btn('unship','Not shipped','txt',j.no)}`:`${j.promise?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}${ck('qship',j.no,0,'Shipped')}`;
  if(v==='done')return`<span class="sm mut">Invoiced ${ds(j.invd)}</span>`;
  return`${v==='orders'||v==='prod'?steelChip(j)+laserChip(j):''}${j.lost?'<span class="okf">Didn\'t get it</span>':''}${!j.lost&&flag(j)?`<span class="flag">${esc(flag(j))}</span>`:''}${(v==='orders'||v==='prod')&&j.promise&&!flag(j)?`<span class="sm mut">Ships ${ds(j.promise)}</span>`:''}${v==='prod'&&!j.lost?btn('qready','Ready to ship','go',j.no):''}`}
@@ -181,7 +186,7 @@ function drawList(){
  const pick=f=>S.jobs.filter(j=>f(j)&&(!t||hay(j).includes(t))).sort((a,b)=>bad(a)-bad(b)||b.no-a.no);
  if(!S.jobs.length){$('main').innerHTML=`<div style="padding:36px 0;display:grid;gap:10px;justify-items:start"><h2>No jobs yet</h2>${newMail()?`<p>${pl(newMail(),'new email')} waiting in the Inbox.</p><a class="abtn" href="#inbox">Open the Inbox</a>`:'<p>Start one with New RFQ, or paste an email into the Inbox.</p>'}</div>`+FOOT;return}
  const qb=v==='ready'&&toQB().length;
- $('main').innerHTML=`<div class="tools" style="grid-template-columns:minmax(0,1fr)"><input id="q" type="search" aria-label="Search jobs" placeholder="Search customer, job, PO or style" value="${esc(ui.q)}"></div><div class="lists">${L.map(([h,f],k)=>{const J=pick(f);return`<section><h2>${h} <span class="mut" style="font-size:18px">${J.length}</span></h2>${k&&qb?`<div class="row" style="padding:12px 0">${btn('qbo','Download for QuickBooks')}<span class="sm mut">${pl(toQB().length,'invoice')} not in a QuickBooks file yet</span></div>`:''}${J.map(j=>jrow(j,v,k)).join('')||'<p class="mut" style="padding:14px 0">Nothing here.</p>'}</section>`}).join('')}</div>`+FOOT;
+ $('main').innerHTML=`<div class="tools" style="grid-template-columns:minmax(0,1fr)"><input id="q" type="search" aria-label="Search jobs" placeholder="Search customer, job, PO or style" value="${esc(ui.q)}"></div><div class="lists${L.length>2?' three':''}">${L.map(([h,f],k)=>{const J=pick(f);return`<section><h2>${h} <span class="mut" style="font-size:18px">${J.length}</span></h2>${k&&qb?`<div class="row" style="padding:12px 0">${btn('qbo','Download for QuickBooks')}<span class="sm mut">${pl(toQB().length,'invoice')} not in a QuickBooks file yet</span></div>`:''}${J.map(j=>jrow(j,v,k)).join('')||'<p class="mut" style="padding:14px 0">Nothing here.</p>'}</section>`}).join('')}</div>`+FOOT;
 }
 const FOOT=``;
 function drawJob(j){
